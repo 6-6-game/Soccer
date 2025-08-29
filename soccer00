@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D 축구 슈팅 게임 - 향상된 버전</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: Arial, sans-serif; }
+        canvas { display: block; }
+        #crosshair {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 20px;
+            height: 20px;
+            background: rgba(255, 0, 0, 0.7);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            z-index: 10;
+        }
+        #ui {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: white;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 10px;
+            border-radius: 5px;
+        }
+        #restartBtn, #pauseBtn {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            padding: 10px 20px;
+            background: #007bff;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            margin-right: 10px;
+        }
+        #restartBtn:hover, #pauseBtn:hover { background: #0056b3; }
+        #startScreen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.7);
+            color: white;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 20;
+            font-size: 24px;
+        }
+    </style>
+</head>
+<body>
+    <div id="startScreen">
+        <h1>이준이 만듬</h1>
+        <p>터치하여 시작</p>
+    </div>
+    <div id="crosshair"></div>
+    <div id="ui">
+        <div>점수: <span id="score">0</span></div>
+        <div>레벨: <span id="level">1</span></div>
+        <div>시간: <span id="timer">60</span>초</div>
+        <div>슈팅 강도: <span id="shotPower">0%</span></div>
+    </div>
+    <button id="restartBtn">재시작</button>
+    <button id="pauseBtn">일시정지</button>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // Scene setup
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        // Lighting
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
+        scene.add(ambientLight);
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 1);
+        directionalLight.position.set(0, 50, 50);
+        directionalLight.castShadow = true;
+        scene.add(directionalLight);
+
+        // Field
+        const fieldGeometry = new THREE.PlaneGeometry(100, 200);
+        const fieldMaterial = new THREE.MeshLambertMaterial({ color: 0x228B22 });
+        const field = new THREE.Mesh(fieldGeometry, fieldMaterial);
+        field.rotation.x = -Math.PI / 2;
+        field.position.y = -0.1;
+        scene.add(field);
+
+        // Goal post
+        const goalPostMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff });
+        const leftPost = new THREE.Mesh(new THREE.BoxGeometry(0.5, 8, 0.5), goalPostMaterial);
+        leftPost.position.set(-12, 4, -50);
+        scene.add(leftPost);
+        
+        const rightPost = new THREE.Mesh(new THREE.BoxGeometry(0.5, 8, 0.5), goalPostMaterial);
+        rightPost.position.set(12, 4, -50);
+        scene.add(rightPost);
+        
+        const crossbar = new THREE.Mesh(new THREE.BoxGeometry(24, 0.5, 0.5), goalPostMaterial);
+        crossbar.position.set(0, 8, -50);
+        scene.add(crossbar);
+        
+        // Net
+        const netMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, side: THREE.DoubleSide });
+        const net = new THREE.Mesh(new THREE.PlaneGeometry(24, 8), netMaterial);
+        net.position.set(0, 4, -50.1);
+        scene.add(net);
+
+        // Goalkeeper
+        const gkBody = new THREE.Mesh(new THREE.CylinderGeometry(2, 2, 6, 32), new THREE.MeshLambertMaterial({ color: 0xff0000 }));
+        gkBody.position.set(0, 3, -48);
+        scene.add(gkBody);
+        
+        const gkHead = new THREE.Mesh(new THREE.SphereGeometry(1.5, 32, 32), new THREE.MeshLambertMaterial({ color: 0xffd700 }));
+        gkHead.position.set(0, 7, -48);
+        scene.add(gkHead);
+
+        // Enhanced Goalkeeper AI
+        let gkDirection = 1;
+        let gkTargetX = 0;
+        let gkSpeed = 0.15; // Increased speed
+        let gkJump = false; // For high ball defense
+        function animateGK() {
+            if (isShooting) {
+                const moveStep = (gkTargetX + (Math.random() - 0.5) * 2 - gkBody.position.x) * gkSpeed; // Random factor for unpredictability
+                gkBody.position.x += moveStep;
+                gkHead.position.x = gkBody.position.x;
+                if (Math.random() < 0.2) gkJump = true; // 20% chance to jump
+                if (gkJump) {
+                    gkBody.position.y = Math.sin(Date.now() / 200) * 2 + 3; // Jump animation
+                    gkHead.position.y = gkBody.position.y + 4;
+                }
+            } else {
+                gkBody.position.x += 0.1 * gkDirection;
+                gkHead.position.x = gkBody.position.x;
+                if (gkBody.position.x > 8 || gkBody.position.x < -8) gkDirection *= -1;
+            }
+        }
+
+        // Soccer ball
+        const ballGeometry = new THREE.SphereGeometry(1, 32, 32);
+        const ballMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff });
+        const ball = new THREE.Mesh(ballGeometry, ballMaterial);
+        ball.position.set(0, 1, 0);
+        scene.add(ball);
+
+        // Power-up item (random appearance)
+        const powerUpGeometry = new THREE.SphereGeometry(1.5, 32, 32);
+        const powerUpMaterial = new THREE.MeshLambertMaterial({ color: 0x00ff00 });
+        const powerUp = new THREE.Mesh(powerUpGeometry, powerUpMaterial);
+        powerUp.visible = false;
+        scene.add(powerUp);
+
+        function spawnPowerUp() {
+            if (Math.random() < 0.1 && !isShooting) { // 10% chance per frame
+                powerUp.position.set((Math.random() - 0.5) * 20, 1, (Math.random() - 0.5) * 10);
+                powerUp.visible = true;
+            }
+        }
+
+        camera.position.set(0, 10, 20);
+        camera.lookAt(0, 0, -50);
+
+        // Game variables
+        const crosshair = document.getElementById('crosshair');
+        const scoreDisplay = document.getElementById('score');
+        const levelDisplay = document.getElementById('level');
+        const timerDisplay = document.getElementById('timer');
+        const shotPowerDisplay = document.getElementById('shotPower');
+        const startScreen = document.getElementById('startScreen');
+        let isAiming = false;
+        let aimX = 0;
+        let aimY = 0;
+        let mouseX = window.innerWidth / 2;
+        let mouseY = window.innerHeight / 2;
+        let shotPower = 0;
+        let shotStartTime = 0;
+        let score = 0;
+        let level = 1;
+        let timer = 60;
+        let isPaused = false;
+        let gameStarted = false;
+        let isShooting = false;
+        let velocityX = 0;
+        let velocityY = 0;
+        let velocityZ = 0;
+        let gravity = -0.02;
+        let powerUpActive = false;
+
+        // Start screen handling
+        document.body.addEventListener('touchstart', startGame);
+        document.body.addEventListener('click', startGame);
+        function startGame(event) {
+            if (!gameStarted) {
+                startScreen.style.display = 'none';
+                gameStarted = true;
+                startTimer();
+            }
+        }
+
+        // Timer
+        function startTimer() {
+            const timerInterval = setInterval(() => {
+                if (!isPaused && gameStarted) {
+                    timer--;
+                    timerDisplay.textContent = timer;
+                    if (timer <= 0) {
+                        clearInterval(timerInterval);
+                        alert(`게임 오버! 최종 점수: ${score}`);
+                        resetGame();
+                    }
+                }
+            }, 1000);
+        }
+
+        // Update crosshair
+        function updateCrosshair(x, y) {
+            crosshair.style.left = `${x}px`;
+            crosshair.style.top = `${y}px`;
+        }
+
+        // Events
+        renderer.domElement.addEventListener('touchstart', onTouchStart);
+        renderer.domElement.addEventListener('touchmove', onTouchMove);
+        renderer.domElement.addEventListener('touchend', onTouchEnd);
+        renderer.domElement.addEventListener('mousemove', onMouseMove);
+        renderer.domElement.addEventListener('mousedown', onMouseDown);
+        renderer.domElement.addEventListener('mouseup', onMouseUp);
+
+        function onTouchStart(event) {
+            if (!gameStarted || isPaused) return;
+            event.preventDefault();
+            const touch = event.touches[0];
+            mouseX = touch.clientX;
+            mouseY = touch.clientY;
+            updateCrosshair(mouseX, mouseY);
+            isAiming = true;
+            shotStartTime = Date.now();
+            checkPowerUp(touch.clientX, touch.clientY);
+        }
+
+        function onTouchMove(event) {
+            if (!gameStarted || isPaused) return;
+            event.preventDefault();
+            const touch = event.touches[0];
+            mouseX = touch.clientX;
+            mouseY = touch.clientY;
+            updateCrosshair(mouseX, mouseY);
+            aimX = ((mouseX / window.innerWidth) - 0.5) * 24;
+            aimY = (0.5 - (mouseY / window.innerHeight)) * 8;
+            updateShotPower();
+        }
+
+        function onTouchEnd(event) {
+            if (!isAiming || !gameStarted || isPaused) return;
+            shootBall();
+            isAiming = false;
+            updateCrosshair(window.innerWidth / 2, window.innerHeight / 2);
+            shotPower = 0;
+            shotPowerDisplay.textContent = '0%';
+        }
+
+        function onMouseMove(event) {
+            if (!gameStarted || isPaused) return;
+            mouseX = event.clientX;
+            mouseY = event.clientY;
+            updateCrosshair(mouseX, mouseY);
+            if (isAiming) {
+                aimX = ((mouseX / window.innerWidth) - 0.5) * 24;
+                aimY = (0.5 - (mouseY / window.innerHeight)) * 8;
+                updateShotPower();
+            }
+        }
+
+        function onMouseDown(event) {
+            if (!gameStarted || isPaused) return;
+            isAiming = true;
+            shotStartTime = Date.now();
+            checkPowerUp(event.clientX, event.clientY);
+        }
+
+        function onMouseUp(event) {
+            if (!isAiming || !gameStarted || isPaused) return;
+            shootBall();
+            isAiming = false;
+            updateCrosshair(window.innerWidth / 2, window.innerHeight / 2);
+            shotPower = 0;
+            shotPowerDisplay.textContent = '0%';
+        }
+
+        function updateShotPower() {
+            const elapsed = Date.now() - shotStartTime;
+            shotPower = Math.min(elapsed / 2000, 1);
+            shotPowerDisplay.textContent = `${Math.round(shotPower * 100)}%`;
+        }
+
+        function checkPowerUp(x, y) {
+            if (powerUp.visible) {
+                // Simple check if click near power-up (screen coords approximation)
+                const powerScreenX = (powerUp.position.x / 24 + 0.5) * window.innerWidth;
+                const powerScreenY = (0.5 - powerUp.position.y / 8) * window.innerHeight;
+                if (Math.abs(x - powerScreenX) < 50 && Math.abs(y - powerScreenY) < 50) {
+                    powerUpActive = true;
+                    powerUp.visible = false;
+                    alert('파워업 획득! 더 강한 슈팅!');
+                }
+            }
+        }
+
+        // Shooting
+        function shootBall() {
+            if (isShooting) return;
+            isShooting = true;
+            let power = 1 + shotPower * 2;
+            if (powerUpActive) {
+                power *= 1.5;
+                powerUpActive = false;
+            }
+            velocityX = aimX * 0.1 * power / level; // Level affects speed
+            velocityY = Math.max(aimY * 0.1 * power, 0.3);
+            velocityZ = -1 * power / level; // 2배 느리게 (기존 -2에서 -1로 변경)
+            ball.position.set(0, 1, 0);
+            gkTargetX = aimX;
+            gkSpeed = 0.15 + level * 0.05; // Increase speed per level
+        }
+
+        function updateBall() {
+            if (!isShooting) return;
+            ball.position.x += velocityX;
+            ball.position.y += velocityY;
+            ball.position.z += velocityZ;
+            velocityY += gravity;
+
+            ball.rotation.x += 0.1;
+            ball.rotation.y += 0.1;
+
+            // Camera follow ball
+            camera.position.z = ball.position.z + 20;
+            camera.lookAt(ball.position);
+
+            if (ball.position.z <= -50) {
+                checkGoal();
+                resetBall();
+            }
+
+            if (ball.position.y < 1) {
+                ball.position.y = 1;
+                velocityY *= -0.6;
+            }
+        }
+
+        function checkGoal() {
+            if (ball.position.x > -12 && ball.position.x < 12 && ball.position.y > 0 && ball.position.y < 8 && ball.position.z <= -50) {
+                if (Math.abs(ball.position.x - gkBody.position.x) < 4 && ball.position.y < (gkJump ? 9 : 7)) { // Enhanced defense range
+                    alert('골키퍼의 슈퍼 세이브!');
+                } else {
+                    alert('골!');
+                    score += 10 * level;
+                    scoreDisplay.textContent = score;
+                    checkLevelUp();
+                }
+            } else {
+                alert('미스!');
+            }
+            gkJump = false;
+            gkBody.position.y = 3;
+            gkHead.position.y = 7;
+        }
+
+        function checkLevelUp() {
+            if (score >= level * 50) {
+                level++;
+                levelDisplay.textContent = level;
+                alert(`레벨 업! 레벨 ${level}`);
+            }
+        }
+
+        function resetBall() {
+            isShooting = false;
+            ball.position.set(0, 1, 0);
+            velocityX = 0;
+            velocityY = 0;
+            velocityZ = 0;
+            aimX = 0;
+            aimY = 0;
+            camera.position.set(0, 10, 20);
+            camera.lookAt(0, 0, -50);
+        }
+
+        // Buttons
+        document.getElementById('restartBtn').addEventListener('click', resetGame);
+        function resetGame() {
+            score = 0;
+            level = 1;
+            timer = 60;
+            scoreDisplay.textContent = score;
+            levelDisplay.textContent = level;
+            timerDisplay.textContent = timer;
+            resetBall();
+            gkBody.position.x = 0;
+            gkHead.position.x = 0;
+            gkTargetX = 0;
+            powerUp.visible = false;
+            updateCrosshair(window.innerWidth / 2, window.innerHeight / 2);
+            startScreen.style.display = 'flex'; // Restart shows start screen
+            gameStarted = false;
+        }
+
+        document.getElementById('pauseBtn').addEventListener('click', () => {
+            isPaused = !isPaused;
+            document.getElementById('pauseBtn').textContent = isPaused ? '재개' : '일시정지';
+        });
+
+        // Resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            updateCrosshair(window.innerWidth / 2, window.innerHeight / 2);
+        });
+
+        // Animation loop
+        function animate() {
+            requestAnimationFrame(animate);
+            if (!isPaused && gameStarted) {
+                animateGK();
+                updateBall();
+                spawnPowerUp();
+            }
+            renderer.render(scene, camera);
+        }
+
+        animate();
+    </script>
+</body>
+</html>
